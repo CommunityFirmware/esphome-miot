@@ -18,7 +18,8 @@ ESPHOME_LOG_TAG(TAG, "miot.fan");
 // an empty preset mode string declares the corresponding value as "manual mode", which is set before setting a manual
 // speed
 
-// TODO what about "restore_mode", untested, does it require anything here?
+// "restore_mode" stays inert here: the MCU owns the device state and reports it after boot, so a
+// restored value would fight the hardware instead of following it.
 
 const MiotFan::PresetMode *MiotFan::find_preset_mode_by_value_(uint32_t value) const {
   for (const auto &mode : this->preset_modes_) {

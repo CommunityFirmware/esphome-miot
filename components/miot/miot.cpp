@@ -10,6 +10,7 @@
 #include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
 #include "esphome/core/preferences.h"
+#include "esphome/core/progmem.h"
 #include "esphome/core/string_ref.h"
 #include "esphome/core/util.h"
 #include "esphome/core/version.h"
@@ -51,12 +52,10 @@ constexpr uint32_t RECEIVE_TIMEOUT_MS = 300;
 constexpr uint32_t POLL_INTERVAL_ID = 0;
 constexpr uint32_t HEARTBEAT_INTERVAL_ID = 1;
 
-const char *const NET_OFFLINE = "offline";
-const char *const NET_UNPROV = "unprov";
-const char *const NET_UAP = "uap";
-const char *const NET_LOCAL = "local";
-const char *const NET_CLOUD = "cloud";
-const char *const NET_UPDATING = "updating";
+/// Network state names from the spec, in the order of MiotNetState.
+PROGMEM_STRING_TABLE(NetStateStrings, "offline", "local", "cloud", "updating", "uap", "unprov");
+
+static_assert(NetStateStrings::MAX_LENGTH == Miot::MAX_NET_STATE_LENGTH, "State name longer than the buffer");
 
 }  // namespace
 
@@ -99,9 +98,11 @@ void Miot::on_ota_global_state(ota::OTAState state, float progress, uint8_t erro
     case ota::OTA_STARTED:
       this->ota_updating_ = true;
       // directly send this to indicate a firmware update, as loop() won't get called anymore
-      this->send_reply_((std::string("down MIIO_net_change ") + this->ota_net_indicator_).c_str());
+      char reply[MAX_LINE_LENGTH + 6];  // "down " + command
+      snprintf(reply, sizeof(reply), "down MIIO_net_change %s", this->ota_net_indicator_.c_str());
+      this->send_reply_and_flush_(reply);
       // the reply above already reported the new state, so do not queue it again
-      this->last_net_reply_ = this->get_net_reply_();
+      this->last_net_state_ = this->get_net_reply_();
       break;
     case ota::OTA_COMPLETED:
     case ota::OTA_ABORT:
@@ -156,7 +157,10 @@ void Miot::loop() {
     }
 
     if (c == '\r') {
-      ESP_LOGV(TAG, "Received MCU message '%s'", this->get_printable_rx_message().c_str());
+      // terminate before logging, this is the string process_message_() parses
+      this->rx_message_[this->rx_count_] = 0;
+      std::string escaped;
+      ESP_LOGV(TAG, "Received MCU message '%s'", this->get_loggable_rx_message_(escaped));
       this->process_message_();
       this->rx_count_ = 0;
       break;
@@ -231,6 +235,17 @@ std::string Miot::get_printable_string(const uint8_t *data, size_t len) const {
   s.append(reinterpret_cast<const char *>(data + run_start), len - run_start);
 
   return s;
+}
+
+const char *Miot::get_loggable_rx_message_(std::string &escaped) const {
+  for (size_t i = 0; i < this->rx_count_; i++) {
+    if (!std::isprint(this->rx_message_[i])) {
+      escaped = this->get_printable_rx_message();
+      return escaped.c_str();
+    }
+  }
+  // printable as received, log it straight out of the buffer
+  return reinterpret_cast<const char *>(this->rx_message_);
 }
 
 std::string Miot::get_printable_string(const std::string &str) const {
@@ -324,20 +339,18 @@ bool Miot::is_provisioning_() {
 #endif
 }
 
-const char *Miot::get_net_change_payload_() const {
-  // "updating" may be customised per device (e.g. "updating force"), the state stays the same
-  return this->ota_updating_ ? this->ota_net_indicator_.c_str() : this->get_net_reply_();
-}
-
 void Miot::queue_net_change_command(bool force) {
-  const char *state = this->get_net_reply_();
-  if (!force && state == this->last_net_reply_) {
+  const MiotNetState state = this->get_net_reply_();
+  if (!force && state == this->last_net_state_) {
     return;
   }
-  const char *payload = this->get_net_change_payload_();
+  char state_name[Miot::MAX_NET_STATE_LENGTH + 1];
+  // "updating" may be customised per device (e.g. "updating force"), the state stays the same
+  const char *payload =
+      this->ota_updating_ ? this->ota_net_indicator_.c_str() : net_state_to_(state_name, sizeof(state_name), state);
   ESP_LOGI(TAG, "Network status changed to '%s'", payload);
   this->queue_command("MIIO_net_change %s", payload);
-  this->last_net_reply_ = state;
+  this->last_net_state_ = state;
 }
 
 void Miot::set_property(uint32_t siid, uint32_t piid, const MiotValue &value) {
@@ -351,10 +364,12 @@ void Miot::set_property(uint32_t siid, uint32_t piid, const MiotValue &value) {
     case mvtFloat:
       this->queue_command("set_properties %" PRIu32 " %" PRIu32 " %f", siid, piid, value.as_float);
       break;
-    case mvtString:
-      this->queue_command("set_properties %" PRIu32 " %" PRIu32 " %s", siid, piid,
-                          this->escape_value_(value.as_string).c_str());
+    case mvtString: {
+      char escaped[MAX_LINE_LENGTH + 1];
+      escape_value_to_(escaped, sizeof(escaped), value.as_string.c_str());
+      this->queue_command("set_properties %" PRIu32 " %" PRIu32 " %s", siid, piid, escaped);
       break;
+    }
   }
 }
 
@@ -370,6 +385,11 @@ void Miot::send_reply_(const char *reply) {
   ESP_LOGV(TAG, "Sending reply '%s' to MCU", reply);
   this->write_str(reply);
   this->write_byte('\r');
+}
+
+void Miot::send_reply_and_flush_(const char *reply) {
+  this->send_reply_(reply);
+  // wait for the wire only when the loop is about to stop driving the UART
   this->flush();
 }
 
@@ -439,13 +459,21 @@ std::string Miot::unescape_value_(const char *value) {
   return result;
 }
 
-std::string Miot::escape_value_(const std::string &value) {
+void Miot::escape_value_to_(char *buffer, size_t size, const char *value) {
   // the wire format is space separated, so a space inside a value has to be escaped
-  std::string escaped = value;
-  for (size_t pos = escaped.find(' '); pos != std::string::npos; pos = escaped.find(' ', pos + 6)) {
-    escaped.replace(pos, 1, "\\u0020");
+  size_t written = 0;
+  for (const char *c = value; *c != 0 && written + 1 < size; c++) {
+    if (*c == ' ') {
+      if (written + 7 > size) {
+        break;
+      }
+      std::memcpy(buffer + written, "\\u0020", 6);
+      written += 6;
+    } else {
+      buffer[written++] = *c;
+    }
   }
-  return escaped;
+  buffer[written] = 0;
 }
 
 bool Miot::is_well_formed_command_(const StringRef &cmd) {
@@ -681,28 +709,37 @@ bool Miot::update_properties(char **saveptr, MiotResultFormat format) {
   return format != mrfNotify || applied > 0;
 }
 
-const char *Miot::get_net_reply_() const {
+MiotNetState Miot::get_net_reply_() const {
   // an update in progress replaces the network state, as in the MIoT state diagram
   if (this->ota_updating_) {
-    return NET_UPDATING;
+    return NET_STATE_UPDATING;
   }
   if (remote_is_connected()) {
-    return NET_CLOUD;
+    return NET_STATE_CLOUD;
   }
 #ifdef USE_NETWORK
   if (network::is_connected()) {
-    return NET_LOCAL;
+    return NET_STATE_LOCAL;
   }
 #endif
   if (is_provisioning_()) {
-    return NET_UAP;
+    return NET_STATE_UAP;
   }
 #ifdef USE_NETWORK
   if (network::is_disabled()) {
-    return NET_UNPROV;
+    return NET_STATE_UNPROV;
   }
 #endif
-  return NET_OFFLINE;
+  return NET_STATE_OFFLINE;
+}
+
+const char *Miot::net_state_to_(char *buffer, size_t size, MiotNetState state) {
+  // the name lives in flash on the ESP8266, so it has to be copied out for the wire
+  ESPHOME_strncpy_P(buffer,
+                    reinterpret_cast<const char *>(
+                        NetStateStrings::get_progmem_str(static_cast<uint8_t>(state), NetStateStrings::LAST_INDEX)),
+                    size);
+  return buffer;
 }
 
 std::string Miot::get_time_reply_(bool posix) const {
@@ -824,7 +861,8 @@ void Miot::process_message_() {
     const MiotResultFormat format = this->resolve_result_format_(saveptr);
     this->send_reply_(this->update_properties(&saveptr, format) ? "ok" : "error");
   } else if (cmd == "net") {
-    this->send_reply_(this->get_net_reply_());
+    char state[Miot::MAX_NET_STATE_LENGTH + 1];
+    this->send_reply_(net_state_to_(state, sizeof(state), this->get_net_reply_()));
   } else if (cmd == "time") {
     const char *arg = strtok_r(nullptr, " ", &saveptr);
     const bool posix = arg != nullptr && *arg != 0 && std::strcmp(arg, "posix") == 0;
@@ -857,7 +895,7 @@ void Miot::process_message_() {
     this->send_reply_(ESPHOME_VERSION);
   } else if (cmd == "reboot") {
     ESP_LOGI(TAG, "MCU requested a reboot");
-    this->send_reply_("ok");
+    this->send_reply_and_flush_("ok");
     App.safe_reboot();
   } else if (cmd == "error") {
     this->awaiting_result_ = false;
@@ -876,7 +914,7 @@ void Miot::process_message_() {
     this->send_reply_("ok");
   } else if (cmd == "restore") {
     ESP_LOGI(TAG, "Resetting to factory defaults");
-    this->send_reply_("ok");
+    this->send_reply_and_flush_("ok");
     global_preferences->reset();
     App.safe_reboot();
   } else if (cmd == "reset_wifi") {
@@ -886,7 +924,7 @@ void Miot::process_message_() {
       wifi::global_wifi_component->clear_sta();
     }
 #endif
-    this->send_reply_("ok");
+    this->send_reply_and_flush_("ok");
     App.safe_reboot();
   } else if (cmd == "ble_config") {
     // a dual mode MCU announces the product id its BLE pairing advertises, so keep it for dump

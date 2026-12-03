@@ -25,6 +25,8 @@ CONF_MIOT_FALSE = "miot_false"
 MIOT_FALSE_DEFAULT = "false"
 
 MIOT_BAUD_RATE = 115200
+# The indicator is written into a "MIIO_net_change ..." line, so it has to stay a single short token list.
+MAX_NET_INDICATOR_LENGTH = 32
 
 
 def ensure_option_map(value):
@@ -38,6 +40,18 @@ def ensure_option_map(value):
     if len(names) != len(set(names)):
         raise cv.Invalid("Option names must be unique.")
 
+    return value
+
+
+def validate_net_indicator(value):
+    if not value:
+        raise cv.Invalid("miot_ota_net_indicator must not be empty")
+    if len(value) > MAX_NET_INDICATOR_LENGTH:
+        raise cv.Invalid(
+            f"miot_ota_net_indicator must be at most {MAX_NET_INDICATOR_LENGTH} characters"
+        )
+    if not all(c.isprintable() for c in value):
+        raise cv.Invalid("miot_ota_net_indicator must not contain control characters")
     return value
 
 
@@ -56,7 +70,9 @@ CONFIG_SCHEMA = cv.All(
             cv.GenerateID(): cv.declare_id(Miot),
             cv.Optional(CONF_MIOT_HEARTBEAT_SIID): cv.uint32_t,
             cv.Optional(CONF_MIOT_HEARTBEAT_PIID): cv.uint32_t,
-            cv.Optional(CONF_MIOT_OTA_NET_INDICATOR, default="updating"): cv.string,
+            cv.Optional(CONF_MIOT_OTA_NET_INDICATOR, default="updating"): cv.All(
+                cv.string, validate_net_indicator
+            ),
             cv.Optional(CONF_MIOT_STRICT_COMMANDS, default=True): cv.boolean,
             cv.Optional(CONF_MIOT_REQUIRE_RESULT, default=True): cv.boolean,
         }

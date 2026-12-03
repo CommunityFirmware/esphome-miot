@@ -33,7 +33,7 @@ struct MiotValue {
   // double quotes, as the protocol is JSON based and requires them for strings. Spaces
   // inside the value are escaped as \u0020 on its way out.
   explicit MiotValue(const char *value) : type(mvtString), as_string(value != nullptr ? value : "") {}
-  explicit MiotValue(const std::string &value) : type(mvtString), as_string(value) {}
+  explicit MiotValue(std::string value) : type(mvtString), as_string(std::move(value)) {}
 
   MiotValueType type;
   union {
@@ -60,6 +60,16 @@ struct MiotEventListener {
 };
 #endif
 
+/// The network state the module reports, in the order of the spec's list.
+enum MiotNetState : uint8_t {
+  NET_STATE_OFFLINE,
+  NET_STATE_LOCAL,
+  NET_STATE_CLOUD,
+  NET_STATE_UPDATING,
+  NET_STATE_UAP,
+  NET_STATE_UNPROV,
+};
+
 enum MiotResultFormat {
   mrfNotify,  // properties_changed <siid> <piid> <value> ...
   mrfSet,     // result of set_properties: <siid> <piid> <code> ...
@@ -84,6 +94,8 @@ class Miot : public Component,
   static constexpr size_t MAX_MCU_LOG_ENTRIES = 32;
   /// The MIoT spec limits the model string to 23 characters.
   static constexpr size_t MAX_MODEL_LENGTH = 23;
+  /// Longest network state name, the .cpp asserts it against the flash table.
+  static constexpr size_t MAX_NET_STATE_LENGTH = 8;
 
   float get_setup_priority() const override { return setup_priority::DATA; }
   void setup() override;
@@ -117,15 +129,18 @@ class Miot : public Component,
 
  protected:
   void poll_properties_();
-  const char *get_net_reply_() const;
+  MiotNetState get_net_reply_() const;
+  /// Copy a state name into the buffer and return it, for the wire and for logs.
+  static const char *net_state_to_(char *buffer, size_t size, MiotNetState state);
   /// The module is in provisioning mode, i.e. it has no configured network to connect to.
   static bool is_provisioning_();
-  /// The value the MCU sees for the current state, "updating" may be customised per device.
-  const char *get_net_change_payload_() const;
   std::string get_time_reply_(bool posix) const;
   /// The reply to ble_config dump, i.e. the product id and version the MCU set.
   std::string get_ble_config_reply_() const;
+  /// Send a reply; the UART driver transmits it in the background.
   void send_reply_(const char *reply);
+  /// Send a reply and wait until it left the wire, for commands that restart the module.
+  void send_reply_and_flush_(const char *reply);
   /// The spec requires a four digit version string, used for the MCU and the BLE version.
   static bool is_version_string_(const char *version);
   bool set_mcu_version_(const char *version);
@@ -144,8 +159,8 @@ class Miot : public Component,
 
   /// Replace the escapes the MCU uses for characters inside string values.
   static std::string unescape_value_(const char *value);
-  /// Escape a value on its way out, so a space cannot be mistaken for a separator.
-  static std::string escape_value_(const std::string &value);
+  /// Escape a value into the buffer, so a space cannot be mistaken for a separator.
+  static void escape_value_to_(char *buffer, size_t size, const char *value);
 
   MiotListener *find_listener_(uint32_t siid, uint32_t piid);
 #ifdef USE_EVENT
@@ -156,6 +171,8 @@ class Miot : public Component,
   void on_ota_global_state(ota::OTAState state, float progress, uint8_t error, ota::OTAComponent *comp) override;
 #endif
 
+  /// The received message, escaped only when it contains non-printable bytes.
+  const char *get_loggable_rx_message_(std::string &escaped) const;
   std::string get_printable_rx_message() const {
     return this->get_printable_string(this->rx_message_, this->rx_count_);
   }
@@ -163,7 +180,7 @@ class Miot : public Component,
   uint8_t rx_message_[MAX_LINE_LENGTH + 1];
   size_t rx_count_{0};
   uint32_t last_rx_char_timestamp_{0};
-  const char *last_net_reply_{nullptr};
+  MiotNetState last_net_state_{NET_STATE_OFFLINE};
   std::string model_;
   std::string mcu_version_;
   /// BLE provisioning values from the MCU. This module has no BLE radio, they are only reported back.
