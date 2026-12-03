@@ -6,7 +6,7 @@
 
 namespace esphome::miot {
 
-class MiotSwitch : public switch_::Switch, public Component {
+class MiotSwitch final : public switch_::Switch, public Component {
  public:
   void setup() override;
   void dump_config() override;

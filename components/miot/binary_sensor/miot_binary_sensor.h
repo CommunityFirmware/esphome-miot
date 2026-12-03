@@ -6,7 +6,7 @@
 
 namespace esphome::miot {
 
-class MiotBinarySensor : public binary_sensor::BinarySensor, public Component {
+class MiotBinarySensor final : public binary_sensor::BinarySensor, public Component {
  public:
   void setup() override;
   void dump_config() override;

@@ -6,7 +6,7 @@
 
 namespace esphome::miot {
 
-class MiotTextSensor : public text_sensor::TextSensor, public Component {
+class MiotTextSensor final : public text_sensor::TextSensor, public Component {
  public:
   void setup() override;
   void dump_config() override;

@@ -8,7 +8,7 @@
 
 namespace esphome::miot {
 
-class MiotSelect : public select::Select, public Component {
+class MiotSelect final : public select::Select, public Component {
  public:
   void setup() override;
   void dump_config() override;

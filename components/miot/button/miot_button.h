@@ -8,7 +8,7 @@
 
 namespace esphome::miot {
 
-class MiotButton : public button::Button, public Component {
+class MiotButton final : public button::Button, public Component {
  public:
   void dump_config() override;
 

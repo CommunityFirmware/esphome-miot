@@ -8,7 +8,7 @@
 
 namespace esphome::miot {
 
-class MiotEvent : public Component, public event::Event {
+class MiotEvent final : public Component, public event::Event {
  public:
   void setup() override;
   void dump_config() override;

@@ -10,7 +10,7 @@
 
 namespace esphome::miot {
 
-class MiotFan : public Component, public fan::Fan {
+class MiotFan final : public Component, public fan::Fan {
  public:
   /// Maps a MCU property value to a preset mode name.
   struct PresetMode {

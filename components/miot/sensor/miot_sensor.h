@@ -6,7 +6,7 @@
 
 namespace esphome::miot {
 
-class MiotSensor : public sensor::Sensor, public Component {
+class MiotSensor final : public sensor::Sensor, public Component {
  public:
   void setup() override;
   void dump_config() override;

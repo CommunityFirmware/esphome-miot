@@ -6,7 +6,7 @@
 
 namespace esphome::miot {
 
-class MiotNumber : public number::Number, public Component {
+class MiotNumber final : public number::Number, public Component {
  public:
   void setup() override;
   void dump_config() override;

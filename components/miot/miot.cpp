@@ -47,6 +47,9 @@ namespace {
 constexpr size_t MAX_POLL_LENGTH = 60;
 /// Drop a partially received message if the MCU stalls for this long.
 constexpr uint32_t RECEIVE_TIMEOUT_MS = 300;
+/// Timer ids, scoped to this component instance. Numeric ids keep the names off the heap.
+constexpr uint32_t POLL_INTERVAL_ID = 0;
+constexpr uint32_t HEARTBEAT_INTERVAL_ID = 1;
 
 const char *const NET_OFFLINE = "offline";
 const char *const NET_UNPROV = "unprov";
@@ -78,10 +81,10 @@ void Miot::setup() {
 
   this->queue_command("MIIO_mcu_version_req");
 
-  this->set_interval("poll", 60000, [this]() { this->poll_properties_(); });
+  this->set_interval(POLL_INTERVAL_ID, 60000, [this]() { this->poll_properties_(); });
 
   if (this->heartbeat_siid_ != 0 && this->heartbeat_piid_ != 0) {
-    this->set_interval("heartbeat", 60000,
+    this->set_interval(HEARTBEAT_INTERVAL_ID, 60000,
                        [this]() { this->set_property(this->heartbeat_siid_, this->heartbeat_piid_, MiotValue(60)); });
   }
 
@@ -872,12 +875,12 @@ void Miot::process_message_() {
     ESP_LOGE(TAG, "MCU command error %s: %s", code, printable.c_str());
     this->send_reply_("ok");
   } else if (cmd == "restore") {
-    ESP_LOGI(TAG, "Resetting to factory defaults...");
+    ESP_LOGI(TAG, "Resetting to factory defaults");
     this->send_reply_("ok");
     global_preferences->reset();
     App.safe_reboot();
   } else if (cmd == "reset_wifi") {
-    ESP_LOGI(TAG, "Resetting Wi-Fi configuration...");
+    ESP_LOGI(TAG, "Resetting Wi-Fi configuration");
 #if defined(USE_WIFI)
     if (wifi::global_wifi_component != nullptr) {
       wifi::global_wifi_component->clear_sta();
