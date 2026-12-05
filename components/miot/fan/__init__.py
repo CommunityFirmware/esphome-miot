@@ -26,6 +26,9 @@ DEPENDENCIES = ["miot"]
 
 MiotFan = miot_ns.class_("MiotFan", cg.Component, fan.Fan)
 
+CONF_IGNORE_WHEN_OFF = "ignore_when_off"
+CONF_IGNORE_IN_PRESET = "ignore_in_preset"
+
 PROPERTY_SCHEMA = cv.Schema(
     {
         cv.Required(CONF_MIOT_SIID): cv.uint32_t,
@@ -48,6 +51,10 @@ SPEED_SCHEMA = cv.All(
             cv.Required(CONF_MIN_VALUE): cv.uint32_t,
             cv.Required(CONF_MAX_VALUE): cv.uint32_t,
             cv.Optional(CONF_STEP, default=1): cv.int_range(min=1),
+            # the MCU reports the speed of a running fan, but a report can arrive before the state
+            # or while a preset mode is active; keeping it avoids an empty speed after boot
+            cv.Optional(CONF_IGNORE_WHEN_OFF, default=True): cv.boolean,
+            cv.Optional(CONF_IGNORE_IN_PRESET, default=True): cv.boolean,
         }
     ),
     validate_speed,
@@ -94,6 +101,8 @@ async def to_code(config):
             speed[CONF_STEP],
         )
     )
+    cg.add(var.set_speed_ignore_when_off(speed[CONF_IGNORE_WHEN_OFF]))
+    cg.add(var.set_speed_ignore_in_preset(speed[CONF_IGNORE_IN_PRESET]))
 
     if oscillating := config.get(CONF_OSCILLATING):
         cg.add(

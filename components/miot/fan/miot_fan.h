@@ -34,6 +34,10 @@ class MiotFan final : public Component, public fan::Fan {
     this->speed_max_ = max;
     this->speed_step_ = step;
   }
+  /// Keep a reported speed while the fan is off, so it survives a report that arrives before the state.
+  void set_speed_ignore_when_off(bool ignore) { this->speed_ignore_when_off_ = ignore; }
+  /// Keep a reported speed while a preset mode is active.
+  void set_speed_ignore_in_preset(bool ignore) { this->speed_ignore_in_preset_ = ignore; }
   void set_oscillating_config(uint32_t siid, uint32_t piid) {
     this->oscillating_siid_ = siid;
     this->oscillating_piid_ = piid;
@@ -71,6 +75,8 @@ class MiotFan final : public Component, public fan::Fan {
   uint32_t speed_min_{0};
   uint32_t speed_max_{0};
   uint32_t speed_step_{1};
+  bool speed_ignore_when_off_{true};
+  bool speed_ignore_in_preset_{true};
   uint32_t oscillating_siid_{0};
   uint32_t oscillating_piid_{0};
   uint32_t direction_siid_{0};

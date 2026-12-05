@@ -47,17 +47,18 @@ void MiotFan::setup() {
                                    });
 
   this->parent_->register_listener(this->speed_siid_, this->speed_piid_, true, mvtUInt, [this](const MiotValue &value) {
-    if (!this->state) {
+    if (!this->state && this->speed_ignore_when_off_) {
       if (value.as_uint != 0) {
         ESP_LOGW(TAG, "Ignoring MCU reported speed, fan is off");
       }
       return;
     }
-    if (this->has_preset_mode()) {
+    if (this->has_preset_mode() && this->speed_ignore_in_preset_) {
       ESP_LOGW(TAG, "Ignoring MCU reported speed, in preset mode");
       return;
     }
-    this->speed = (value.as_uint - this->speed_min_) / this->speed_step_ + 1;
+    // the MCU reports 0 for off, the first speed level is min
+    this->speed = value.as_uint < this->speed_min_ ? 0 : (value.as_uint - this->speed_min_) / this->speed_step_ + 1;
     this->publish_state();
   });
 
@@ -107,9 +108,11 @@ void MiotFan::dump_config() {
   LOG_FAN("", "MIoT Fan", this);
   ESP_LOGCONFIG(TAG,
                 "  State: %" PRIu32 ":%" PRIu32 "\n"
-                "  Speed: %" PRIu32 ":%" PRIu32 " (min/max/step %" PRIu32 "/%" PRIu32 "/%" PRIu32 ")",
+                "  Speed: %" PRIu32 ":%" PRIu32 " (min/max/step %" PRIu32 "/%" PRIu32 "/%" PRIu32 ")\n"
+                "  Keep speed when off/in preset: %s/%s",
                 this->state_siid_, this->state_piid_, this->speed_siid_, this->speed_piid_, this->speed_min_,
-                this->speed_max_, this->speed_step_);
+                this->speed_max_, this->speed_step_, YESNO(!this->speed_ignore_when_off_),
+                YESNO(!this->speed_ignore_in_preset_));
 
   if (this->oscillating_siid_ != 0 && this->oscillating_piid_ != 0) {
     ESP_LOGCONFIG(TAG, "  Oscillating: %" PRIu32 ":%" PRIu32, this->oscillating_siid_, this->oscillating_piid_);
